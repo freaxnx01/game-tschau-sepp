@@ -327,4 +327,35 @@ async function guestJoining(code = 'tsp 4827') {
   check('the room link', link === 'https://tschau-sepp.freax.games/#room=TSP-4827', link);
 }
 
+// ===== Aazeig =====
+{
+  // 19) Host-Raum: Code, Chnöpf, Start.
+  const { c } = await hostWithRoom();
+  c.state.seats = c.state.seats.concat([{ name: 'B', kind: 'remote', hand: [], said: false, status: 'ok', score: 0, rounds: 0 }]);
+  const v = await attempt('renderVals', () => c.renderVals()) || {};
+  check('host-room stage is shown', v.mpHostRoom === true && v.mpRoomReady === true && v.mpRoom === 'TSP-4827', JSON.stringify({ a: v.mpHostRoom, b: v.mpRoomReady, r: v.mpRoom }));
+  check('start is offered in the room', v.mpCanStart === true);
+  check('copy labels', v.roomLinkLabel === 'Link kopiere' && v.roomCodeLabel === 'Code kopiere');
+  let written = null;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: (s) => { written = s; return Promise.resolve(); } } } });
+  v.copyRoomLink();
+  check('copy link puts the room link on the clipboard', written === 'https://tschau-sepp.freax.games/#room=TSP-4827', written);
+  v.copyRoomCode();
+  check('copy code puts the bare room code on the clipboard', written === 'TSP-4827', written);
+  c.setState({ mp: { stage: 'host-room', room: '', opening: false, error: 'Dr Raum isch abgloffe.' } });
+  const v2 = c.renderVals();
+  check('reopen is offered after a failure', v2.mpCanReopen === true);
+  check('host-room shows the error text', v2.mpError === 'Dr Raum isch abgloffe.');
+}
+{
+  // 20) Gascht: Raumcode-Fäld zeigt, was abgschickt wird.
+  const c = boot('#room=TSP-4827');
+  const v = await attempt('renderVals', () => c.renderVals()) || {};
+  check('join-room stage is shown', v.mpRoomJoin === true && v.mpRoomCode === 'TSP-4827');
+  v.setRoom({ target: { value: 'tsp 1' } });
+  check('typing updates the field', c.renderVals().mpRoomCode === 'tsp 1');
+  c.setState({ mp: { stage: 'join-room', error: 'Es git kei Spiel mit dem Code.' } });
+  check('join-room shows the error text', c.renderVals().mpError === 'Es git kei Spiel mit dem Code.');
+}
+
 process.exit(failed ? 1 : 0);

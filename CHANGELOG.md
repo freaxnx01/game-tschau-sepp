@@ -6,6 +6,10 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Join an online game with a short room code (e.g. `TSP-4827`) or a room link instead of swapping long codes; several friends can join at once. The old code exchange stays as „Ohne Server verbinde"
+
 ### Changed
 
 - Visits on the game's own address **tschau-sepp.freax.games** are counted in the stats too, ahead of the move there.

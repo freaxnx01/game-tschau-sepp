@@ -47,6 +47,11 @@ Offer codes are valid for **10 minutes** (a countdown is shown) and can be regen
 can **leave with a confirmation** (the others are notified), and there's a **history of
 cards played since your last turn** so you never lose track in a bigger table.
 
+Online games connect with a short **room code** (e.g. `TSP-4827`) or a `#room=` link:
+the host opens a room, friends type the code. A small signaling relay only passes the
+WebRTC handshake along — the game itself runs browser to browser. „Ohne Server verbinde"
+keeps the old way of swapping codes by hand. See `docs/adr/0001-signaling-relay.md`.
+
 Signaling codes travel however you like (chat, email). Connectivity uses Google's public
 **STUN** servers only. Note: STUN-only can fail behind strict/symmetric NATs (some
 corporate networks) — a TURN server or a tiny signaling service would fix that, but it's
