@@ -1831,7 +1831,8 @@ class Component extends DCLogic {
       const code = await this.enc(pc.localDescription);
       if (this.relay === relay && this.relayPcs[peer] === pc) relay.signal(peer, code);
     } catch (e) {
-      this.dropRelayPc(peer);
+      // nume dr eigeni pc abbaue — e spöte Fehler vo re alte Iiladig dörf dr pc vom nöiie Raum nöd träffe
+      if (this.relay === relay && this.relayPcs[peer] === pc) this.dropRelayPc(peer);
     }
   }
   async relayAnswer(from, data) {
@@ -2014,7 +2015,7 @@ class Component extends DCLogic {
   // Command: «Spiel biitrette» — mit Vermittler zum Raumcode, susch grad zum Code iifüege.
   mpJoinPicked() {
     this.peerCode = '';
-    this.setState({ mp: { stage: Component.RELAY_URL ? 'join-room' : 'join-paste' } });
+    this.setState({ mp: { stage: this.relayAvailable() ? 'join-room' : 'join-paste' } });
   }
   // Command: «Ohne Server verbinde» bim Biitrette.
   mpJoinManual() {
@@ -2024,7 +2025,7 @@ class Component extends DCLogic {
   }
   // Command: tritt em Raum bi. Was dr Vermittler bringt, wird prüeft wie en iigfüegte Code.
   mpJoinRoom() {
-    if (!this.relayAvailable()) { this.guestRelayFailed('unreachable'); return; }
+    if (!this.relayAvailable()) { this.guestRelayFailed('unreachable', { contacted: false }); return; }
     const room = window.gameRelay.normalizeRoom(this.roomCode || '', Component.RELAY_PREFIX);
     if (!room) { this.setState({ mp: { stage: 'join-room', error: 'Dä Raumcode stimmt nöd — er gseht so us: TSP-1234.' } }); return; }
     this.roomCode = room;
@@ -2041,20 +2042,28 @@ class Component extends DCLogic {
   async relayOfferIn(from, data) {
     if (from !== 0 || this.guestOffered) return;
     if (data === 'full') { this.guestRelayFailed('full'); return; }
+    const relay = this.relay;
     let d;
     try { d = await this.dec(data); } catch (e) { return; }
+    // dr Spiler het s Panel i dr Zwüschezit zuegmacht: nüt me aafaa
+    if (!relay || this.relay !== relay) return;
     if (!d || d.type !== 'offer' || this.guestOffered) return;
     this.guestOffered = true;
-    const relay = this.relay;
     try {
-      const answer = await this.answerOffer(d, 'relay');
-      if (relay && this.relay === relay) relay.signal(0, answer);
+      const answering = this.answerOffer(d, 'relay');
+      const pc = this.pc; // answerOffer setzt dr pc synchron, vor em erschte await
+      const answer = await answering;
+      if (this.relay === relay) { relay.signal(0, answer); return; }
+      // Vermittler weg (Panel zue): dr pc, wo answerOffer ufbaut het, nöd la hange
+      if (this.pc === pc) this.pc = null;
+      try { pc.onconnectionstatechange = null; pc.close(); } catch (e) { }
     } catch (e) {
-      this.guestRelayFailed('bad');
+      if (this.relay === relay) this.guestRelayFailed('bad');
     }
   }
-  guestRelayFailed(reason) {
-    this.reportRelayFail(reason);
+  // `contacted` false = dr Vermittler isch gar nie aaglüte worde, drum kei Statistik.
+  guestRelayFailed(reason, { contacted = true } = {}) {
+    if (contacted) this.reportRelayFail(reason);
     this.closing = true; this.teardownGuest(); this.closing = false;
     this.setState({ mode: 'bot', mp: { stage: 'join-room', error: this.relayErrorText(reason) } });
   }

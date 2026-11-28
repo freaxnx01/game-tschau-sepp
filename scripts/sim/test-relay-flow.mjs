@@ -358,4 +358,67 @@ async function guestJoining(code = 'tsp 4827') {
   check('join-room shows the error text', c.renderVals().mpError === 'Es git kei Spiel mit dem Code.');
 }
 
+{
+  // 21) Panel zue, während s Offer no verarbeitet wird: nüt blibt hange, kei Fehler-Panel (P4).
+  const { c, r } = await guestJoining();
+  const offer = await c.enc({ type: 'offer', sdp: 'v=0 offer' });
+  r.emit({ t: 'signal', from: 0, data: offer });
+  c.closeMpPanel();
+  await flush();
+  check('closed panel: no open pc lingers', pcs.every(p => p.closed) && (!c.pc || c.pc.closed), JSON.stringify(pcs.map(p => p.closed)));
+  check('closed panel: no answer is signalled', sigTo(r, 0).length === 0, JSON.stringify(r.sent));
+  check('closed panel: the panel stays closed', c.state.mp === null && c.state.mode === 'bot', JSON.stringify(c.state.mp));
+}
+
+{
+  // 22) Panel zue, während dr pc no setRemoteDescription macht und dernah abelehnt (P1).
+  const SlowPc = class extends FakePc {
+    async setRemoteDescription(d) { await new Promise(res => setTimeout(res, 150)); if (this.closed) throw new Error('closed'); this.remoteDescription = d; }
+  };
+  const { c, r } = await guestJoining();
+  const offer = await c.enc({ type: 'offer', sdp: 'v=0 offer' });
+  globalThis.RTCPeerConnection = SlowPc;
+  r.emit({ t: 'signal', from: 0, data: offer });
+  for (let i = 0; i < 50 && !pcs.length; i++) await new Promise(res => setTimeout(res, 10));
+  check('the slow pc was created', pcs.length === 1);
+  c.closeMpPanel();
+  await flush();
+  globalThis.RTCPeerConnection = FakePc;
+  check('closed panel: a late rejection does not reopen the panel', c.state.mp === null, JSON.stringify(c.state.mp));
+  check('closed panel: the slow pc is closed', pcs.every(p => p.closed));
+  check('closed panel: no relay-fail counted', !tracked.some(t => t.n === 'relay-fail'), JSON.stringify(tracked));
+}
+
+{
+  // 23) Ohni gameRelay: «biitrette» gaht zum Code iifüege; mpJoinRoom zellt kei relay-fail.
+  const n = boot('', false);
+  n.openMp();
+  n.mpJoinPicked();
+  check('no gameRelay → join goes to the paste stage', n.state.mp.stage === 'join-paste', JSON.stringify(n.state.mp));
+  n.roomCode = 'TSP-4827';
+  n.mpJoinRoom();
+  check('no gameRelay → unreachable text shown', n.state.mp.error && n.state.mp.error.includes('Vermittler'), JSON.stringify(n.state.mp));
+  check('no gameRelay → no relay-fail tracked (relay never contacted)', !tracked.some(t => t.n === 'relay-fail'), JSON.stringify(tracked));
+}
+
+{
+  // 24) Host: en spöte Fehler vo re alte Iiladig schliesst dr pc vom nöiie Raum nöd (relayOffer-catch).
+  const { c, r } = await hostWithRoom();
+  const origEnc = c.enc.bind(c);
+  let release; const gate = new Promise(res => { release = res; });
+  c.enc = async (d) => { await gate; throw new Error('late failure'); };
+  r.emit({ t: 'guest', peer: 1 });
+  await new Promise(res => setTimeout(res, 50));
+  const oldPc = c.relayPcs[1];
+  // Neue Raum: neue relay-Verbindig und en nöie pc für dä glich Peer
+  c.closeRelay();
+  c.enc = origEnc;
+  c.openRelayWith(() => {});
+  const fresh = new FakePc();
+  c.relayPcs[1] = fresh;
+  release();
+  await flush();
+  check('a stale offer failure leaves the new room pc alone', c.relayPcs[1] === fresh && !fresh.closed, String(fresh.closed));
+}
+
 process.exit(failed ? 1 : 0);
