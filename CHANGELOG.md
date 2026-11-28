@@ -6,6 +6,8 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
 ### Added
 
 - Join an online game with a short room code (e.g. `TSP-4827`) or a room link instead of swapping long codes; several friends can join at once. The old code exchange stays as „Ohne Server verbinde"
