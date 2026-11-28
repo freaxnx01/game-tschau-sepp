@@ -99,3 +99,10 @@ repo the owner has opted out: ship on `scripts/sim` (six suites) plus the
 CPU-vs-CPU invariant harness, which CI now runs on every PR
 (`.github/workflows/tests.yml`). Note the absence of a manual playtest in
 release notes as a fact; don't hold a release for it.
+
+## Room-code relay (ADR 0001)
+
+- `relayclient.js` is a **verbatim copy** of game-rhyflitzer's. Never edit it here — fix it
+  there and copy it over; `scripts/sim/test-relayclient.mjs` is the matching test port.
+- The relay is untrusted: every `signal.data` goes through `dec()` like a pasted code
+  before anything uses it. Don't remove the manual „Ohne Server verbinde" route.
