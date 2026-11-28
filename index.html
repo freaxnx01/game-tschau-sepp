@@ -494,6 +494,10 @@ class Component extends DCLogic {
   static START_CARDS_KEY = 'tschauSeppStartCards';
   static ZUECKERLI_KEY = 'tschauSeppZueckerli';
   static ZUECKERLI_PTS = 2; // so viel git e Sieg, wenn d Gägner 0 Pünkt i dr Hand händ
+  static RELAY_URL = 'wss://relay.freaxnx01.ch/'; // leer = kei Vermittler, nume dr Wäg ohni Server
+  static RELAY_GAME = 'tschau-sepp';
+  static RELAY_PREFIX = 'TSP';
+  static RELAY_FAIL_REASONS = ['unreachable', 'no-room', 'full', 'expired', 'lost'];
   state = {
     phase: 'menu', // menu | play | wish | roundEnd
     startCards: Component.normalizeStartCards(this.props.startcharte),
@@ -1649,6 +1653,7 @@ class Component extends DCLogic {
     });
   }
   teardownGuest() {
+    this.closeRelay(); // jede Abbau-Wäg macht au dr Vermittler zue (teardownAll rüeft das au)
     const c = this.chan, p = this.pc;
     this.chan = null; this.pc = null;
     try { if (c) { c.onclose = null; c.close(); } } catch (e) { }
@@ -1671,6 +1676,50 @@ class Component extends DCLogic {
     this.setState({ phase: 'menu', mode: 'bot', seats: [], mp: { stage: 'choose', error: msg || 'D Verbindig isch verlore gange.' }, bubble: null, rules: false, debugOpen: false, confirmLeave: false, history: [], debugLog: [], roundEnd: null });
   }
 
+  // ---------- Vermittler (Raumcodes, ADR 0001) ----------
+  // Dr Vermittler treit nume d Offer/Antwort-Codes — gspielt wird wie bisher direkt.
+  // Query: isch dr Vermittler parat (relay.js glade und e URL gsetzt)?
+  relayAvailable() {
+    return !!(Component.RELAY_URL && typeof window !== 'undefined' && window.gameRelay && window.gameRelay.openRelay);
+  }
+  // Command: macht e nöii Verbindig zum Vermittler uf; Ereignis vo ere alte Verbindig wärded ignoriert.
+  openRelayWith(onEvent) {
+    this.closeRelay();
+    let relay = null;
+    relay = window.gameRelay.openRelay({
+      url: Component.RELAY_URL, game: Component.RELAY_GAME, prefix: Component.RELAY_PREFIX,
+      onEvent: e => { if (relay && this.relay === relay) onEvent(e); },
+    });
+    this.relay = relay;
+    return relay;
+  }
+  // Command: macht dr Vermittler und alli no nöd verbundene Iiladige zue.
+  closeRelay() {
+    const r = this.relay;
+    this.relay = null;
+    try { if (r) r.close(); } catch (e) { }
+    Object.values(this.relayPcs || {}).forEach(pc => { try { pc.onconnectionstatechange = null; pc.close(); } catch (e) { } });
+    this.relayPcs = {};
+  }
+  // Query: dr Text für en Vermittler-Fehler.
+  relayErrorText(reason) {
+    if (reason === 'unreachable' || reason === 'lost') return 'Dr Vermittler isch grad nöd erreichbar.';
+    if (reason === 'no-room') return 'Es git kei Spiel mit dem Code.';
+    if (reason === 'full') return 'S Spiel isch scho voll (max. 4 Spiler).';
+    if (reason === 'expired') return 'Dr Raum isch abgloffe.';
+    if (reason === 'closed') return 'Dr Gastgeber het dr Raum zuegmacht.';
+    return 'Öppis isch schiefgloffe — probiers nomol.';
+  }
+  // Command: zellt en Vermittler-Fehler (nume dr Grund — kei Code, kei Name).
+  reportRelayFail(reason) {
+    if (Component.RELAY_FAIL_REASONS.includes(reason)) this.track('relay-fail', { reason });
+  }
+  // Command: e Verbindig isch jetzt e Sitz — si ghört nüm zu de offene Iiladige.
+  claimPc(pc) {
+    if (this.pendingPc === pc) this.pendingPc = null;
+    Object.keys(this.relayPcs || {}).forEach(k => { if (this.relayPcs[k] === pc) delete this.relayPcs[k]; });
+  }
+
   // --- Host ---
   openMp() {
     const auto = !this.state.myName;
@@ -1690,10 +1739,75 @@ class Component extends DCLogic {
     this.guests = {}; this.pendingPc = null; this.closing = false;
     const seats = [{ name, kind: 'local', hand: [], said: false, status: 'ok', score: 0, rounds: 0 }];
     this.setState({ mode: 'host', seats, mySeat: 0, mp: { stage: 'host-lobby' } });
+    if (this.relayAvailable()) this.mpHostRelay();
+  }
+  // Command: eröffnet en Raum bim Vermittler — jede Gascht, wo drichunnt, überchunnt sis eigete Offer.
+  mpHostRelay() {
+    const relay = this.openRelayWith(e => this.onHostRelayEvent(e));
+    relay.create(3);
+    this.setState({ mp: { stage: 'host-room', room: '', opening: true, error: '' } });
+  }
+  // Command: «Ohne Server verbinde» — Raum zue, wiiter mit Codes vo Hand. Wer scho sitzt, blibt.
+  mpHostManual() {
+    this.closeRelay();
+    this.setState({ mp: { stage: 'host-lobby' } });
+  }
+  onHostRelayEvent(e) {
+    if (e.t === 'created') { this.setState({ mp: { ...this.state.mp, room: e.room, opening: false } }); return; }
+    if (e.t === 'guest') { this.relayOffer(e.peer); return; }
+    if (e.t === 'signal') { this.relayAnswer(e.from, e.data); return; }
+    if (e.t === 'left') {
+      // Dr Gascht macht dr Vermittler i ch.onopen zue, grad vor em hello — en offene pc blibt, bis hello en abholt.
+      const pc = (this.relayPcs || {})[e.peer];
+      if (pc && pc._chan && pc._chan.readyState === 'open') return;
+      this.dropRelayPc(e.peer);
+      return;
+    }
+    if (e.t === 'error' || e.t === 'unreachable' || e.t === 'lost' || e.t === 'expired') this.hostRelayFailed(e.t === 'error' ? e.code : e.t);
+  }
+  hostRelayFailed(reason) {
+    this.reportRelayFail(reason);
+    this.closeRelay();
+    this.setState({ mp: { ...this.state.mp, stage: 'host-room', room: '', opening: false, error: this.relayErrorText(reason) } });
+  }
+  async relayOffer(peer) {
+    const relay = this.relay;
+    const pending = Object.keys(this.relayPcs || {}).length;
+    if (this.state.phase !== 'menu' || this.state.seats.length + pending >= 4) { relay.signal(peer, 'full'); return; }
+    const pc = this.newPc();
+    this.relayPcs[peer] = pc;
+    this.hostPcWatch(pc);
+    const ch = pc.createDataChannel('ts');
+    ch._pc = pc; ch._via = 'relay'; pc._chan = ch;
+    ch.onmessage = e => { try { this.onGuestMsg(ch, JSON.parse(e.data)); } catch (err) { } };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await this.iceDone(pc);
+      const code = await this.enc(pc.localDescription);
+      if (this.relay === relay && this.relayPcs[peer] === pc) relay.signal(peer, code);
+    } catch (e) {
+      this.dropRelayPc(peer);
+    }
+  }
+  async relayAnswer(from, data) {
+    const pc = (this.relayPcs || {})[from];
+    if (!pc || pc.remoteDescription) return;
+    let d;
+    try { d = await this.dec(data); } catch (e) { return; }
+    if (d.type !== 'answer' || this.relayPcs[from] !== pc) return;
+    try { await pc.setRemoteDescription(d); } catch (e) { this.dropRelayPc(from); }
+  }
+  dropRelayPc(peer) {
+    const pc = (this.relayPcs || {})[peer];
+    if (!pc) return;
+    delete this.relayPcs[peer];
+    try { pc.onconnectionstatechange = null; pc.close(); } catch (e) { }
   }
   hostPcWatch(pc) {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState !== 'failed') return;
+      const peer = Object.keys(this.relayPcs || {}).find(k => this.relayPcs[k] === pc);
+      if (peer != null) { this.dropRelayPc(peer); return; }
       if (pc === this.pendingPc) {
         this.pendingPc = null;
         this.setState({ mp: { ...(this.state.mp || {}), stage: 'host-lobby', myCode: '', expiresAt: null, connecting: false, error: 'D Verbindig het nöd klappet — probiereds nomol. Hinder gwüsse Firmenetz gohts leider nöd.' } });
@@ -1711,6 +1825,7 @@ class Component extends DCLogic {
       const pc = this.pendingPc = this.newPc();
       this.hostPcWatch(pc);
       const ch = pc.createDataChannel('ts');
+      ch._pc = pc; ch._via = 'manual';
       ch.onmessage = e => { try { this.onGuestMsg(ch, JSON.parse(e.data)); } catch (err) { } };
       await pc.setLocalDescription(await pc.createOffer());
       await this.iceDone(pc);
@@ -1736,8 +1851,8 @@ class Component extends DCLogic {
       const idx = this.state.seats.length;
       if (idx >= 4 || this.state.phase !== 'menu') { try { ch.send(JSON.stringify({ t: 'full' })); } catch (e) { } return; }
       ch._seat = idx;
-      this.guests[idx] = { chan: ch, pc: this.pendingPc };
-      this.pendingPc = null;
+      this.guests[idx] = { chan: ch, pc: ch._pc };
+      this.claimPc(ch._pc);
       ch.onclose = () => this.guestGone(ch._seat);
       const existingNames = this.state.seats.map(x => x.name);
       const incomingName = (d.name || 'Gascht').slice(0, 18);
@@ -1745,8 +1860,8 @@ class Component extends DCLogic {
       const name = (collides && !d.custom) ? this.uniqueFunnyName(existingNames) : incomingName;
       const seats = this.state.seats.concat([{ name, kind: 'remote', hand: [], said: false, status: 'ok', score: 0, rounds: 0 }]);
       this.snd('tschau');
-      this.track('online-connect', { role: 'host' });
-      this.setState({ seats, mp: { stage: 'host-lobby', myCode: '', expiresAt: null } });
+      this.track('online-connect', { role: 'host', via: ch._via });
+      this.setState({ seats, mp: { ...this.state.mp, myCode: '', expiresAt: null, connecting: false, error: '' } });
       this.sendLobby();
       return;
     }
@@ -1765,6 +1880,7 @@ class Component extends DCLogic {
     if (this.state.seats.filter(x => x.status === 'ok').length < 2) return;
     try { this.pendingPc && this.pendingPc.close(); } catch (e) { }
     this.pendingPc = null;
+    this.closeRelay();
     this.setState({ roundNum: 1, starter: 0, mp: null }, () => this.startRound());
   }
   guestGone(idx) {
