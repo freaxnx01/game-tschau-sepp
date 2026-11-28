@@ -224,5 +224,107 @@ const sigTo = (r, peer) => r.sent.filter(f => f.t === 'signal' && f.to === peer)
 }
 
 // ===== Guest =====
+async function guestJoining(code = 'tsp 4827') {
+  const c = boot('');
+  c.openMp();
+  await attempt('mpJoinPicked', () => c.mpJoinPicked());
+  c.roomCode = code;
+  await attempt('mpJoinRoom', () => c.mpJoinRoom());
+  return { c, r: relays[0] };
+}
+
+{
+  // 11) Dr Gascht tippt dr Code (au chli und ohni Strich) und tritt bi.
+  const c = boot('');
+  c.openMp();
+  await attempt('mpJoinPicked', () => c.mpJoinPicked());
+  check('join goes to the room-code stage', c.state.mp.stage === 'join-room', JSON.stringify(c.state.mp));
+  const { r } = await guestJoining('tsp 4827');
+  check('the code is normalized and joined', r && r.sent[0].t === 'join' && r.sent[0].room === 'TSP-4827', JSON.stringify(r && r.sent));
+}
+
+{
+  // 12) Offer vom Host → Antwort zrugg an Peer 0; nach em Öffne vom Kanal isch dr Vermittler zue.
+  const { c, r } = await guestJoining();
+  const offer = await c.enc({ type: 'offer', sdp: 'v=0 offer' });
+  r.emit({ t: 'signal', from: 0, data: offer });
+  await flush();
+  const answers = sigTo(r, 0);
+  check('the guest answers the host', answers.length === 1 && /^TS[01]\./.test(answers[0].data), JSON.stringify(answers));
+  const pc = c.pc;
+  r.emit({ t: 'signal', from: 0, data: offer });            // es zwöits Offer
+  await flush();
+  check('a second offer is ignored', sigTo(r, 0).length === 1 && c.pc === pc);
+  const ch = new FakeChan();
+  pc.ondatachannel({ channel: ch });
+  ch.open();
+  check('the relay closes once the channel is open', r.closed);
+  check('online-connect says relay', tracked.some(t => t.n === 'online-connect' && t.d.role === 'guest' && t.d.via === 'relay'), JSON.stringify(tracked));
+}
+
+{
+  // 13) Müll und fremdi Absender wärded nie beantwortet.
+  const { r } = await guestJoining();
+  r.emit({ t: 'signal', from: 0, data: 'garbage' });
+  r.emit({ t: 'signal', from: 3, data: 'TS0.' + Buffer.from('{"t":"offer","s":"x"}').toString('base64') });
+  await flush();
+  check('garbage or a non-host sender is never answered', sigTo(r, 0).length === 0);
+}
+
+{
+  // 14) Fehler: kei Raum, voll, Vermittler weg.
+  for (const [ev, text] of [[{ t: 'error', code: 'no-room' }, 'kei Spiel'], [{ t: 'error', code: 'full' }, 'voll'], [{ t: 'unreachable' }, 'Vermittler'], [{ t: 'closed' }, 'Gastgeber']]) {
+    const { c, r } = await guestJoining();
+    r.emit(ev);
+    await flush();
+    check('guest shows ' + JSON.stringify(ev), c.state.mp.stage === 'join-room' && c.state.mp.error.includes(text), JSON.stringify(c.state.mp));
+    check('and the relay is closed for ' + JSON.stringify(ev), r.closed);
+  }
+  const { c, r } = await guestJoining();
+  r.emit({ t: 'signal', from: 0, data: 'full' });
+  await flush();
+  check('the host saying full shows full', c.state.mp.error && c.state.mp.error.includes('voll'), JSON.stringify(c.state.mp));
+}
+
+{
+  // 15) En ungültige Code gaht gar nöd zum Vermittler.
+  const { c, r } = await guestJoining('hallo');
+  check('an invalid code never reaches the relay', !r && c.state.mp.stage === 'join-room' && /TSP-1234/.test(c.state.mp.error), JSON.stringify(c.state.mp));
+}
+
+{
+  // 16) #room= Link: Code iigfüllt, nüt verbunde; Review Focus 2: au ohni gameRelay bim Boot.
+  const c = boot('#room=TSP-4827', false);
+  check('a room link opens the room stage', c.state.mp && c.state.mp.stage === 'join-room', JSON.stringify(c.state.mp));
+  check('with the code prefilled', c.roomCode === 'TSP-4827', c.roomCode);
+  check('and nothing connects by itself', relays.length === 0 && pcs.length === 0);
+  globalThis.window.gameRelay = { openRelay: fakeOpenRelay, normalizeRoom }; // relay.js lädt spöter
+  await attempt('mpJoinRoom', () => c.mpJoinRoom());
+  check('joining later uses the late-loaded relay', relays.length === 1 && relays[0].sent[0].room === 'TSP-4827');
+  const bad = boot('#room=%3Cb%3E');
+  check('an invalid room link opens an empty field', bad.state.mp.stage === 'join-room' && !bad.roomCode, JSON.stringify(bad.roomCode));
+  const old = boot('#join=' + encodeURIComponent('TS1.abc'));
+  check('old #join= links still open the manual stage', old.state.mp.stage === 'join-paste' && old.peerCode === 'TS1.abc');
+}
+
+{
+  // 17) Ohne Server verbinde, und ohni gameRelay bim Klick.
+  const { c, r } = await guestJoining();
+  c.mpJoinManual();
+  check('manual closes the relay and opens the paste field', r.closed && c.state.mp.stage === 'join-paste');
+  const n = boot('', false);
+  n.openMp();
+  n.mpJoinPicked();
+  n.roomCode = 'TSP-4827';
+  n.mpJoinRoom();
+  check('no gameRelay at join → unreachable message', n.state.mp.stage === 'join-room' && n.state.mp.error.includes('Vermittler'), JSON.stringify(n.state.mp));
+}
+
+{
+  // 18) D Iiladig zeigt uf die glich Sitte mit em Raumcode.
+  const c = boot('');
+  const link = await attempt('roomLinkFor', () => c.roomLinkFor('TSP-4827'));
+  check('the room link', link === 'https://tschau-sepp.freax.games/#room=TSP-4827', link);
+}
 
 process.exit(failed ? 1 : 0);

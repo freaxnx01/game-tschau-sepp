@@ -1730,7 +1730,7 @@ class Component extends DCLogic {
     this.closing = true;
     if (s.mode === 'host') { this.sendAll({ t: 'bye' }); this.teardownAll(); }
     else if (s.mode === 'guest') { this.send({ t: 'leave' }); this.teardownGuest(); }
-    else { this.teardownGuest(); try { this.pendingPc && this.pendingPc.close(); } catch (e) { } this.pendingPc = null; }
+    else { this.closeRelay(); this.teardownGuest(); try { this.pendingPc && this.pendingPc.close(); } catch (e) { } this.pendingPc = null; }
     this.closing = false;
     this.setState({ mode: 'bot', seats: [], mp: null });
   }
@@ -1928,30 +1928,37 @@ class Component extends DCLogic {
       const d = await this.dec(this.peerCode || '');
       if (d.type !== 'offer') throw new Error('not offer');
       this.setState({ mp: { stage: 'busy', label: 'Antwort-Code wird erstellt…' } });
-      this.closing = false;
-      const pc = this.pc = this.newPc();
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'failed') this.netDrop('D Verbindig het nöd klappet. Probiereds nomol — hinder gwüsse Firmenetz gohts leider nöd.');
-      };
-      pc.ondatachannel = e => {
-        const ch = this.chan = e.channel;
-        ch.onopen = () => {
-          const isCustom = !!(this.state.myName && this.state.myNameCustom);
-          this.send({ t: 'hello', name: (this.state.myName || this.funnyName()).slice(0, 18), custom: isCustom });
-          this.snd('tschau');
-          this.track('online-connect', { role: 'guest' });
-          this.setState({ mode: 'guest', mp: { stage: 'guest-wait', lobby: null } });
-        };
-        ch.onmessage = ev => { try { this.onHostMsg(JSON.parse(ev.data)); } catch (err) { } };
-        ch.onclose = () => this.netDrop('D Verbindig isch abbroche.');
-      };
-      await pc.setRemoteDescription(d);
-      await pc.setLocalDescription(await pc.createAnswer());
-      await this.iceDone(pc);
-      this.setState({ mp: { stage: 'join-code', myCode: await this.enc(pc.localDescription), expiresAt: Date.now() + 600000 } });
+      const code = await this.answerOffer(d, 'manual');
+      this.setState({ mp: { stage: 'join-code', myCode: code, expiresAt: Date.now() + 600000 } });
     } catch (e) {
       this.setState({ mp: { stage: 'join-paste', error: 'Dä Code isch nöd gültig — bitte dr ganz Code iifüege.' } });
     }
+  }
+  // Query+Setup: baut dr Gascht-pc für es Offer uf und git dr Antwort-Code zrugg.
+  // `via` ('relay' | 'manual') gaht nume a d Statistik.
+  async answerOffer(offer, via) {
+    this.closing = false;
+    const pc = this.pc = this.newPc();
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') this.netDrop('D Verbindig het nöd klappet. Probiereds nomol — hinder gwüsse Firmenetz gohts leider nöd.');
+    };
+    pc.ondatachannel = e => {
+      const ch = this.chan = e.channel;
+      ch.onopen = () => {
+        this.closeRelay();
+        const isCustom = !!(this.state.myName && this.state.myNameCustom);
+        this.send({ t: 'hello', name: (this.state.myName || this.funnyName()).slice(0, 18), custom: isCustom });
+        this.snd('tschau');
+        this.track('online-connect', { role: 'guest', via });
+        this.setState({ mode: 'guest', mp: { stage: 'guest-wait', lobby: null } });
+      };
+      ch.onmessage = ev => { try { this.onHostMsg(JSON.parse(ev.data)); } catch (err) { } };
+      ch.onclose = () => this.netDrop('D Verbindig isch abbroche.');
+    };
+    await pc.setRemoteDescription(offer);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await this.iceDone(pc);
+    return this.enc(pc.localDescription);
   }
   onHostMsg(d) {
     if (d.t === 'state') { this.applySnap(d); return; }
@@ -1959,23 +1966,82 @@ class Component extends DCLogic {
     if (d.t === 'full') { this.netDrop('S Spiel isch scho voll (max. 4 Spieler).'); return; }
     if (d.t === 'bye') { this.netDrop('Dr Host het s Spiel beändet.'); return; }
   }
+  // Command: «Spiel biitrette» — mit Vermittler zum Raumcode, susch grad zum Code iifüege.
+  mpJoinPicked() {
+    this.peerCode = '';
+    this.setState({ mp: { stage: Component.RELAY_URL ? 'join-room' : 'join-paste' } });
+  }
+  // Command: «Ohne Server verbinde» bim Biitrette.
+  mpJoinManual() {
+    this.closeRelay();
+    this.peerCode = '';
+    this.setState({ mp: { stage: 'join-paste' } });
+  }
+  // Command: tritt em Raum bi. Was dr Vermittler bringt, wird prüeft wie en iigfüegte Code.
+  mpJoinRoom() {
+    if (!this.relayAvailable()) { this.guestRelayFailed('unreachable'); return; }
+    const room = window.gameRelay.normalizeRoom(this.roomCode || '', Component.RELAY_PREFIX);
+    if (!room) { this.setState({ mp: { stage: 'join-room', error: 'Dä Raumcode stimmt nöd — er gseht so us: TSP-1234.' } }); return; }
+    this.roomCode = room;
+    this.guestOffered = false;
+    const relay = this.openRelayWith(e => this.onGuestRelayEvent(e));
+    relay.join(room);
+    this.setState({ mp: { stage: 'busy', label: 'Frag dr Vermittler…' } });
+  }
+  onGuestRelayEvent(e) {
+    if (e.t === 'joined') { this.setState({ mp: { stage: 'busy', label: 'Warte uf dr Host…' } }); return; }
+    if (e.t === 'signal') { this.relayOfferIn(e.from, e.data); return; }
+    if (e.t === 'error' || e.t === 'unreachable' || e.t === 'lost' || e.t === 'closed' || e.t === 'expired') this.guestRelayFailed(e.t === 'error' ? e.code : e.t);
+  }
+  async relayOfferIn(from, data) {
+    if (from !== 0 || this.guestOffered) return;
+    if (data === 'full') { this.guestRelayFailed('full'); return; }
+    let d;
+    try { d = await this.dec(data); } catch (e) { return; }
+    if (!d || d.type !== 'offer' || this.guestOffered) return;
+    this.guestOffered = true;
+    const relay = this.relay;
+    try {
+      const answer = await this.answerOffer(d, 'relay');
+      if (relay && this.relay === relay) relay.signal(0, answer);
+    } catch (e) {
+      this.guestRelayFailed('bad');
+    }
+  }
+  guestRelayFailed(reason) {
+    this.reportRelayFail(reason);
+    this.closing = true; this.teardownGuest(); this.closing = false;
+    this.setState({ mode: 'bot', mp: { stage: 'join-room', error: this.relayErrorText(reason) } });
+  }
+  // Query: d Iiladigs-URL für en Raum — s Fragment gaht nie an Server.
+  roomLinkFor(room) {
+    const l = (typeof window !== 'undefined' && window.location) || {};
+    return (l.origin || '') + (l.pathname || '') + '#room=' + (room || '');
+  }
   // Query: d Iiladigs-URL für dä Offer-Code — s Fragment gaht nie an Server.
   joinLinkFor(code) {
     const l = (typeof window !== 'undefined' && window.location) || {};
     return (l.origin || '') + (l.pathname || '') + '#join=' + encodeURIComponent(code || '');
   }
-  // Command: es #join= im URL uufnäh, s Fragment putze und uf «biitrette» stelle.
+  // Command: es #join= oder #room= im URL uufnäh, s Fragment putze und uf «biitrette» stelle.
   // Verbunde wird erscht, wenn dr Spiler sälber tippt — es Link chunt vo überall.
+  // gameRelay cha bim Boot no fähle (relay.js isch es Modul) — drum prüeft erscht mpJoinRoom().
   readJoinLink() {
     const l = (typeof window !== 'undefined' && window.location) || {};
-    const hash = l.hash || '';
-    const m = hash.match(/^#join=(.+)$/);
+    const m = (l.hash || '').match(/^#(join|room)=(.+)$/);
     if (!m) return;
-    let code = '';
-    try { code = decodeURIComponent(m[1]); } catch (e) { code = m[1]; }
+    let value = '';
+    try { value = decodeURIComponent(m[2]); } catch (e) { value = m[2]; }
     try { window.history.replaceState(null, '', (l.pathname || '') + (l.search || '')); } catch (e) { }
-    this.peerCode = code;
-    this.setState({ myName: this.state.myName || this.funnyName(), mp: { stage: 'join-paste' } });
+    const name = this.state.myName || this.funnyName();
+    if (m[1] === 'join') {
+      this.peerCode = value;
+      this.setState({ myName: name, mp: { stage: 'join-paste' } });
+      return;
+    }
+    const room = value.trim().toUpperCase();
+    this.roomCode = /^TSP-\d{4}$/.test(room) ? room : '';
+    this.setState({ myName: name, mp: { stage: Component.RELAY_URL ? 'join-room' : 'join-paste' } });
   }
   copyJoinLink() {
     const code = this.state.mp && this.state.mp.myCode;
