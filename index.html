@@ -1327,11 +1327,12 @@ class Component extends DCLogic {
     if (debugLog.length) debugLog[debugLog.length - 1] = { ...debugLog[debugLog.length - 1], effect: 'Wunsch: ' + this.suitName(suit) };
     if (s.mode === 'guest') {
       this.send({ t: 'wish', suit });
-      this.setState({ phase: 'play', wish: suit, debugLog });
+      this.setState({ phase: 'play', wish: suit, debugLog, busy: true });
       return;
     }
     this.snd('tschau');
-    this.setState({ phase: 'play', wisher: null, wish: suit, debugLog, message: this.M(my, 'wished', suit) });
+    // Gsperrt bis `nextTurn` — susch chönnt mer im Fenschter no e Charte lege.
+    this.setState({ phase: 'play', wisher: null, wish: suit, debugLog, busy: true, message: this.M(my, 'wished', suit) });
     this.after(800, () => this.nextTurn(my, { rank: 'q' }));
   }
 
@@ -2151,7 +2152,7 @@ class Component extends DCLogic {
       case 'wish':
         if (s.phase === 'wish' && s.wisher === seat && ['rose', 'schilte', 'eichle', 'schaelle'].includes(d.suit)) {
           this.snd('tschau');
-          this.setState({ phase: 'play', wisher: null, wish: d.suit, message: this.M(seat, 'wished', d.suit) });
+          this.setState({ phase: 'play', wisher: null, wish: d.suit, busy: true, message: this.M(seat, 'wished', d.suit) });
           this.after(800, () => this.nextTurn(seat, { rank: 'q' }));
         }
         break;

@@ -6,6 +6,10 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- After playing an Under and picking a suit, a player could quickly lay a second card of that suit in the same turn. The turn now passes straight on after the wish
+
 ## [0.8.0] - 2026-11-28
 
 ### Added
