@@ -4,6 +4,8 @@
 <link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Titelmusig (#50), made with Suno — lädt erst bim erste Abspiele -->
+<meta name="tschau-sepp-music" content="music/tschau-sepp-titel.mp3">
 <!-- React vendored (#8) — support.js's loadReactUmd() skips its CDN fetch when
      window.React/ReactDOM already exist. The integrity values are the same hashes
      support.js pins in REACT_SRI / REACT_DOM_SRI. -->
@@ -61,6 +63,7 @@
         <button onClick="{{ debugButtonClick }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);" title="Ctrl+Click: i separatem Fänschter">Debug</button>
       </sc-if>
       <button onClick="{{ toggleSound }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ soundLabel }}</button>
+      <button onClick="{{ toggleMusic }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ musicLabel }}</button>
       <sc-if value="{{ started }}" hint-placeholder-val="{{ false }}">
         <button onClick="{{ leaveClick }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ leaveLabel }}</button>
       </sc-if>
@@ -539,6 +542,10 @@ class Component extends DCLogic {
   static START_CARDS_KEY = 'tschauSeppStartCards';
   static ZUECKERLI_KEY = 'tschauSeppZueckerli';
   static ZUECKERLI_PTS = 2; // so viel git e Sieg, wenn d Gägner 0 Pünkt i dr Hand händ
+  static MUSIC_KEY = 'tschauSeppMusig';
+  static MUSIC_LEVEL = 0.25; // normali Musig-Luutstärki (Gain), d Sound-Effekt sind separat
+  static MUSIC_DUCK = 0.3;   // im laufende Spiel: so en Teil vo dr normale Luutstärki
+  static MUSIC_FADE = 1;     // Sekunde fürs Überblände
   static RELAY_URL = 'wss://relay.freaxnx01.ch/'; // leer = kei Vermittler, nume dr Wäg ohni Server
   static RELAY_GAME = 'tschau-sepp';
   static RELAY_PREFIX = 'TSP';
@@ -557,7 +564,7 @@ class Component extends DCLogic {
     turn: 0, wish: null, wisher: null, cover: null, pending7: 0, sevenChain: 0, pendingWinner: null,
     hasDrawn: false, busy: false,
     roundNum: 1, starter: 0,
-    sound: true, rules: false, debugOpen: false, debugTab: 'journal', tip: null, hintId: null,
+    sound: true, music: true, rules: false, debugOpen: false, debugTab: 'journal', tip: null, hintId: null,
     roundEnd: null, bubble: null, history: [], debugLog: [], drawToast: null, reshuffleToast: null, reshuffleCount: 0,
     message: '', mp: null, confirmLeave: false,
   };
@@ -568,7 +575,7 @@ class Component extends DCLogic {
   NAME_POOL = ['Turbo-Sepp', 'Jass-Vreni', 'Schälle-Ueli', 'Eichle-Elvira', 'Under-Hund', 'Bänkli-Beni', 'Rose-Röbi', 'Schilte-Sämi', 'Chäs-Chäthi', 'Gipfeli-Gusti', 'Räbeliechtli-Res', 'Fondue-Fritzli'];
 
   // sync any host state change to the guests (debounced)
-  setState(p, cb) { super.setState(p, () => { this.queuePush(); cb && cb(); }); }
+  setState(p, cb) { super.setState(p, () => { this.queuePush(); this.syncMusic(); cb && cb(); }); }
   queuePush() {
     if (this.state.mode !== 'host') return;
     if (this._pt) return;
@@ -751,7 +758,7 @@ class Component extends DCLogic {
   // ---------- Sound ----------
   beep(freq, dur, type, vol, when) {
     try {
-      const c = this.ac || (this.ac = new (window.AudioContext || window.webkitAudioContext)());
+      const c = this.audioCtx();
       const t = c.currentTime + (when || 0);
       const o = c.createOscillator(), g = c.createGain();
       o.type = type || 'triangle'; o.frequency.value = freq;
@@ -784,6 +791,88 @@ class Component extends DCLogic {
     if (!this.state.sound) return;
     this.tones(winner === this.state.mySeat ? 'win' : 'lose');
   }
+  audioCtx() { return this.ac || (this.ac = new (window.AudioContext || window.webkitAudioContext)()); }
+
+  // ---------- Titelmusig (#50) ----------
+  // Query: Ziel-Luutstärki (0..1) für dä Bildschirm. Menü, Lobby (au phase 'menu')
+  // und Rundä-Resultat voll, im laufende Spiel liislig — d Musig stört bim Studiere.
+  static musicTarget(phase, on) {
+    if (!on) return 0;
+    return phase === 'play' || phase === 'wish' ? Component.MUSIC_DUCK : 1;
+  }
+  storedMusic() {
+    try {
+      const raw = window.localStorage.getItem(Component.MUSIC_KEY);
+      if (raw === 'on') return true;
+      if (raw === 'off') return false;
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+  setMusic(on) {
+    this.setState({ music: on });
+    try {
+      window.localStorage.setItem(Component.MUSIC_KEY, on ? 'on' : 'off');
+    } catch (e) {
+      // Nöd speicherbar (privats Fänschter) — d Wahl gilt trotzdem für die Sitzig.
+    }
+  }
+  // Browser spieled Ton erst nach ere Bedienig ab — drum startet d Musig erst denn.
+  unlockMusic() {
+    if (this.musicUnlocked) return;
+    this.musicUnlocked = true;
+    this.syncMusic();
+  }
+  // S <audio> wird erst bim erste Abspiele aagleit und glade (preload none).
+  // D Luutstärki lauft über e GainNode, so cha mer überblände (au uf em iPhone).
+  musicTrack() {
+    if (this.music !== undefined) return this.music;
+    try {
+      const c = this.audioCtx();
+      const meta = document.querySelector('meta[name="tschau-sepp-music"]');
+      const el = new Audio();
+      el.preload = 'none'; el.loop = true;
+      el.addEventListener('error', () => console.warn('Tschau Sepp: Musig lädt nöd', el.src));
+      el.src = meta ? meta.content : 'music/tschau-sepp-titel.mp3';
+      const gain = c.createGain(); gain.gain.value = 0;
+      c.createMediaElementSource(el).connect(gain); gain.connect(c.destination);
+      this.music = { el, gain, ctx: c };
+    } catch (e) {
+      console.warn('Tschau Sepp: kei Musig', e && e.message);
+      this.music = null;
+    }
+    return this.music;
+  }
+  // Blendet d Musig uf d Ziel-Luutstärki für dr aktuell Bildschirm über.
+  syncMusic() {
+    if (!this.musicUnlocked) return;
+    const target = Component.musicTarget(this.state.phase, this.state.music);
+    if (target === this.musicGoal) return;
+    this.musicGoal = target;
+    const m = target > 0 ? this.musicTrack() : this.music;
+    if (!m) return;
+    try {
+      const t = m.ctx.currentTime, g = m.gain.gain;
+      g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(target * Component.MUSIC_LEVEL, t + Component.MUSIC_FADE);
+      clearTimeout(this.musicStop);
+      if (target > 0) {
+        if (m.ctx.state === 'suspended') m.ctx.resume();
+        if (m.el.paused) m.el.play().catch(e => console.warn('Tschau Sepp: Musig startet nöd', e && e.message));
+      } else {
+        this.musicStop = setTimeout(() => m.el.pause(), Component.MUSIC_FADE * 1000 + 50);
+      }
+    } catch (e) {
+      console.warn('Tschau Sepp: Musig', e && e.message);
+    }
+  }
+  // Diagnose für Headless-Tests: lauft d Musig, wie wiit, wie luut.
+  musicInfo() {
+    const m = this.music;
+    return { on: this.state.music, unlocked: !!this.musicUnlocked, goal: this.musicGoal,
+      paused: m ? m.el.paused : null, time: m ? m.el.currentTime : null, gain: m ? m.gain.gain.value : null, src: m ? m.el.src : null };
+  }
 
   // ---------- Flow ----------
   // Umami (analytics.js) — no-op wenn blockiert, im Node-Harness oder offline. Kei Näme, kei Codes.
@@ -806,6 +895,12 @@ class Component extends DCLogic {
     document.addEventListener('click', this.onDoc);
     this.onEsc = (e) => this.handleEscKey(e);
     window.addEventListener('keydown', this.onEsc);
+    this.onGesture = () => this.unlockMusic();
+    document.addEventListener('pointerdown', this.onGesture, true);
+    document.addEventListener('keydown', this.onGesture, true);
+    window.tschauSeppMusic = () => this.musicInfo();
+    const storedM = this.storedMusic();
+    if (storedM != null) this.setState({ music: storedM });
     this.mpInt = setInterval(() => this.mpTickCheck(), 1000);
     const stored = this.storedStartCards();
     if (stored != null) this.setState({ startCards: stored });
@@ -818,6 +913,10 @@ class Component extends DCLogic {
     window.removeEventListener('resize', this.onR);
     document.removeEventListener('click', this.onDoc);
     window.removeEventListener('keydown', this.onEsc);
+    document.removeEventListener('pointerdown', this.onGesture, true);
+    document.removeEventListener('keydown', this.onGesture, true);
+    clearTimeout(this.musicStop);
+    try { this.music && this.music.el.pause(); } catch (e) { }
     clearInterval(this.mpInt);
     this.closing = true; this.teardownAll();
   }
@@ -2477,6 +2576,7 @@ class Component extends DCLogic {
       chips,
       roundLine: 'Rundä ' + s.roundNum,
       soundLabel: s.sound ? '♪ Ton: ii' : '♪ Ton: us',
+      musicLabel: s.music ? '♫ Musig: ii' : '♫ Musig: us',
       // game
       message: s.message,
       opps,
@@ -2561,6 +2661,7 @@ class Component extends DCLogic {
       closeDebug: () => this.closeDebug(),
       debugButtonClick: (e) => this.debugButtonClick(e),
       toggleSound: () => this.setState({ sound: !this.state.sound }),
+      toggleMusic: () => this.setMusic(!this.state.music),
     };
     if (this.debugPopupWin && !this.debugPopupWin.closed) this.paintDebugPopup(vm);
     return vm;
