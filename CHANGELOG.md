@@ -6,6 +6,10 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Title music, made with Suno: it plays in the menu and the lobby, gets quiet during a game and comes back up for the round result. „♫ Musig“ in the top bar switches it off and on, remembered across visits; the sound effects stay on their own switch
+
 ### Fixed
 
 - After playing an Under and picking a suit, a player could quickly lay a second card of that suit in the same turn. The turn now passes straight on after the wish
