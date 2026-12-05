@@ -4,7 +4,7 @@ The classic **Swiss card game** — a Mau-Mau / Uno-style game with authentic
 **Jasskarten** (36 cards, suits *Rose · Schilte · Eichle · Schälle*). Play
 **solo against the computer** (two AI difficulty levels) or **online with 2–4
 players** (serverless peer-to-peer). Coaching/hint system, multi-round scoring,
-synthesized sound, and a fully Swiss-German (Schwiizerdütsch) interface.
+synthesized sound effects, a title song, and a fully Swiss-German (Schwiizerdütsch) interface.
 
 **▶️ Play it: https://github.freaxnx01.ch/game-tschau-sepp/**
 
@@ -62,10 +62,17 @@ out of scope for this static deployment.
 - **Single self-contained page.** `index.html` is the complete game — markup, styles,
   game logic, card art, and the component runtime, all inlined into one file. No build
   step, no server, no bundling.
-- **No external asset files.** Every card face, suit symbol, and card back is generated
-  at runtime as inline SVG; every sound is synthesized with the Web Audio API. Network
+- **No external asset files** apart from the song in `music/`. Every card face, suit symbol, and card back is generated
+  at runtime as inline SVG; every sound effect is synthesized with the Web Audio API. Network
   dependencies are limited to the *Vollkorn* web font from Google Fonts (falls back to
   Georgia offline) and, for online play, Google's public STUN servers.
+
+- **Music.** `music/` holds the title song (`tschau-sepp-titel.mp3`, 96 kbit/s,
+  loudness-normalized). It loads only when it first plays, after the first click or key
+  press, and loops. It plays at full level in the menu, the lobby and the round result and
+  drops to about 30 % during a game. „♫ Musig“ in the top bar switches it on or off
+  (remembered in the browser); the sound effects have their own switch. Offline it stays
+  silent.
 
 ## Running Locally
 
@@ -117,3 +124,5 @@ Designed by **Claude Design** and delivered as a self-contained publish package.
 game logic, rules, AI, artwork, and Swiss-German copy are the designer's; this repo was
 assembled by [Claude Code](https://claude.com/claude-code) to publish the handoff on the
 web.
+
+Musik: made with Suno (freaxnx01).
