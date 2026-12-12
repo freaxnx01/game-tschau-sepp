@@ -12,6 +12,7 @@ All notable changes to this project are documented here, following
 
 ### Fixed
 
+- A quick double tap could lay two cards at once. That also let the computer play an Ass after the turn had already passed to you, so it never covered it. The table now waits for the turn to pass before taking another card
 - After playing an Under and picking a suit, a player could quickly lay a second card of that suit in the same turn. The turn now passes straight on after the wish
 
 ## [0.8.0] - 2026-11-28
