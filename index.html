@@ -1349,6 +1349,7 @@ class Component extends DCLogic {
           patch.pending7 = s.pending7 + 2;
           patch.sevenChain = s.sevenChain + 1;
           patch.pendingWinner = who;
+          patch.busy = true;
           this.setState(patch);
           this.after(200, () => this.nextTurn(who, c));
           return;
@@ -1389,6 +1390,9 @@ class Component extends DCLogic {
     if (c.rank === '7') { patch.pending7 = s.pending7 + 2; patch.sevenChain = s.sevenChain + 1; }
 
     if (!patch.debugLog) patch.debugLog = s.debugLog.concat([{ ...baseEntry, effect: c.rank === '7' ? ('+2, Stapel jetzt ' + patch.pending7) : '' }]);
+    // Gsperrt bis `nextTurn` — susch leit en Doppeltipp e zweiti Charte, und
+    // zwei Zugwechsel startet zwei Bot-Züg glichzittig.
+    patch.busy = true;
     this.setState(patch);
     this.after(200, () => this.nextTurn(who, c));
   }
