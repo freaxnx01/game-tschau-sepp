@@ -194,6 +194,47 @@ attempt('sfxIndependent', () => {
   check('musicOff_sfxStillPlay', beeps > 0);
 });
 
+// ---------- Luutstärki-Schieber (#55) ----------
+attempt('volume', () => {
+  const C = Component;
+  check('vol_default_is_today', C.MUSIC_VOL_DEFAULT === 100 && fresh().state.musicVol === 100);
+  check('clamp_range', C.clampMusicVol(-5) === 0 && C.clampMusicVol(250) === 100 && C.clampMusicVol('40') === 40);
+  check('clamp_garbage_default', C.clampMusicVol('abc') === 100 && C.clampMusicVol(undefined) === 100);
+
+  let st = fakeStorage();
+  let c = fresh(st);
+  check('storedVol_nothing_null', c.storedMusicVol() === null);
+  c.setMusicVol('35');
+  check('setVol_state', c.state.musicVol === 35);
+  check('setVol_saved', st._dump()[C.MUSIC_VOL_KEY] === '35');
+  check('storedVol_roundtrip', fresh(fakeStorage({ seed: { [C.MUSIC_VOL_KEY]: '35' } })).storedMusicVol() === 35);
+  check('storedVol_throwing_null', fresh(fakeStorage({ throws: true })).storedMusicVol() === null);
+  c = fresh(fakeStorage({ throws: true }));
+  c.setMusicVol(20);
+  check('setVol_throwingStorage_stillApplies', c.state.musicVol === 20);
+
+  // Gain folgt em Schieber, Ducking bliibt druf, Sound-Effekt unberüehrt.
+  c = fresh();
+  c.setState({ phase: 'menu' });
+  c.unlockMusic();
+  c.setMusicVol(50);
+  check('vol50_menu_gain', near(c.music.gain.gain.value, C.MUSIC_LEVEL * 0.5), String(c.music.gain.gain.value));
+  const r = c.music.gain.gain.ramps.at(-1);
+  check('vol_change_fast_ramp', r && near(r.t - 10, C.MUSIC_VOL_FADE));
+  c.setState({ phase: 'play' });
+  check('vol50_play_ducked_on_top', near(c.music.gain.gain.value, C.MUSIC_LEVEL * 0.5 * C.MUSIC_DUCK), String(c.music.gain.gain.value));
+  check('vol_play_phase_change_uses_full_fade', near(c.music.gain.gain.ramps.at(-1).t - 10, C.MUSIC_FADE));
+  c.setMusicVol(100);
+  check('vol100_play_ducked', near(c.music.gain.gain.value, C.MUSIC_LEVEL * C.MUSIC_DUCK));
+  check('vol_sfx_untouched', c.state.sound === false);
+  c.setMusic(false);
+  check('off_still_silent', near(c.music.gain.gain.value, 0));
+  c.setMusicVol(80);
+  check('off_slider_stays_silent', near(c.music.gain.gain.value, 0));
+  c.setMusic(true);
+  check('on_again_uses_slider', near(c.music.gain.gain.value, C.MUSIC_LEVEL * 0.8 * C.MUSIC_DUCK));
+});
+
 // ---------- Lade-Fähler: still, nume console.warn ----------
 attempt('offline', () => {
   const c = fresh();
