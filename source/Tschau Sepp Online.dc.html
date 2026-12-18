@@ -62,6 +62,9 @@
       </sc-if>
       <button onClick="{{ toggleSound }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ soundLabel }}</button>
       <button onClick="{{ toggleMusic }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ musicLabel }}</button>
+      <sc-if value="{{ musicOn }}" hint-placeholder-val="{{ true }}">
+        <input type="range" min="0" max="100" step="5" value="{{ musicVol }}" onChange="{{ setMusicVol }}" aria-label="Musig-Luutstärki" title="{{ musicVolLabel }}" style="width: 90px; cursor: pointer; accent-color: #f0c243;">
+      </sc-if>
       <sc-if value="{{ started }}" hint-placeholder-val="{{ false }}">
         <button onClick="{{ leaveClick }}" style="font-family: inherit; font-size: 15px; font-weight: 700; color: #f3ead2; background: linear-gradient(180deg, #8a5f38, #6b4426); border: 1px solid #3a2512; border-radius: 8px; padding: 7px 14px; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.4);" style-hover="filter: brightness(1.15);">{{ leaveLabel }}</button>
       </sc-if>
@@ -544,6 +547,9 @@ class Component extends DCLogic {
   static MUSIC_LEVEL = 0.25; // normali Musig-Luutstärki (Gain), d Sound-Effekt sind separat
   static MUSIC_DUCK = 0.3;   // im laufende Spiel: so en Teil vo dr normale Luutstärki
   static MUSIC_FADE = 1;     // Sekunde fürs Überblände
+  static MUSIC_VOL_KEY = 'tschauSeppMusigLuut';
+  static MUSIC_VOL_DEFAULT = 100; // Prozänt vo MUSIC_LEVEL — 100 isch d bisherig Luutstärki
+  static MUSIC_VOL_FADE = 0.1;    // Sekunde: Schieber söll sofort z hööre sii
   static RELAY_URL = 'wss://relay.freaxnx01.ch/'; // leer = kei Vermittler, nume dr Wäg ohni Server
   static RELAY_GAME = 'tschau-sepp';
   static RELAY_PREFIX = 'TSP';
@@ -562,7 +568,7 @@ class Component extends DCLogic {
     turn: 0, wish: null, wisher: null, cover: null, pending7: 0, sevenChain: 0, pendingWinner: null,
     hasDrawn: false, busy: false,
     roundNum: 1, starter: 0,
-    sound: true, music: true, rules: false, debugOpen: false, debugTab: 'journal', tip: null, hintId: null,
+    sound: true, music: true, musicVol: 100, rules: false, debugOpen: false, debugTab: 'journal', tip: null, hintId: null,
     roundEnd: null, bubble: null, history: [], debugLog: [], drawToast: null, reshuffleToast: null, reshuffleCount: 0,
     message: '', mp: null, confirmLeave: false,
   };
@@ -798,6 +804,29 @@ class Component extends DCLogic {
     if (!on) return 0;
     return phase === 'play' || phase === 'wish' ? Component.MUSIC_DUCK : 1;
   }
+  // Query: Schieber-Wert (Prozänt) uf 0..100 begränze; kaputte Wärt gänd dr Standard.
+  static clampMusicVol(v) {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return Component.MUSIC_VOL_DEFAULT;
+    return Math.max(0, Math.min(100, n));
+  }
+  storedMusicVol() {
+    try {
+      const raw = window.localStorage.getItem(Component.MUSIC_VOL_KEY);
+      return raw == null ? null : Component.clampMusicVol(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+  setMusicVol(v) {
+    const vol = Component.clampMusicVol(v);
+    this.setState({ musicVol: vol });
+    try {
+      window.localStorage.setItem(Component.MUSIC_VOL_KEY, String(vol));
+    } catch (e) {
+      // Nöd speicherbar — d Luutstärki gilt trotzdem für die Sitzig.
+    }
+  }
   storedMusic() {
     try {
       const raw = window.localStorage.getItem(Component.MUSIC_KEY);
@@ -845,21 +874,24 @@ class Component extends DCLogic {
   // Blendet d Musig uf d Ziel-Luutstärki für dr aktuell Bildschirm über.
   syncMusic() {
     if (!this.musicUnlocked) return;
-    const target = Component.musicTarget(this.state.phase, this.state.music);
+    const target = Component.musicTarget(this.state.phase, this.state.music) * (this.state.musicVol / 100);
     if (target === this.musicGoal) return;
+    const fade = this.musicGoal !== undefined && this.musicFadePhase === this.state.phase && this.musicFadeOn === this.state.music
+      ? Component.MUSIC_VOL_FADE : Component.MUSIC_FADE;
+    this.musicFadePhase = this.state.phase; this.musicFadeOn = this.state.music;
     this.musicGoal = target;
     const m = target > 0 ? this.musicTrack() : this.music;
     if (!m) return;
     try {
       const t = m.ctx.currentTime, g = m.gain.gain;
       g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(target * Component.MUSIC_LEVEL, t + Component.MUSIC_FADE);
+      g.linearRampToValueAtTime(target * Component.MUSIC_LEVEL, t + fade);
       clearTimeout(this.musicStop);
       if (target > 0) {
         if (m.ctx.state === 'suspended') m.ctx.resume();
         if (m.el.paused) m.el.play().catch(e => console.warn('Tschau Sepp: Musig startet nöd', e && e.message));
       } else {
-        this.musicStop = setTimeout(() => m.el.pause(), Component.MUSIC_FADE * 1000 + 50);
+        this.musicStop = setTimeout(() => m.el.pause(), fade * 1000 + 50);
       }
     } catch (e) {
       console.warn('Tschau Sepp: Musig', e && e.message);
@@ -899,6 +931,8 @@ class Component extends DCLogic {
     window.tschauSeppMusic = () => this.musicInfo();
     const storedM = this.storedMusic();
     if (storedM != null) this.setState({ music: storedM });
+    const storedVol = this.storedMusicVol();
+    if (storedVol != null) this.setState({ musicVol: storedVol });
     this.mpInt = setInterval(() => this.mpTickCheck(), 1000);
     const stored = this.storedStartCards();
     if (stored != null) this.setState({ startCards: stored });
@@ -2579,6 +2613,9 @@ class Component extends DCLogic {
       roundLine: 'Rundä ' + s.roundNum,
       soundLabel: s.sound ? '♪ Ton: ii' : '♪ Ton: us',
       musicLabel: s.music ? '♫ Musig: ii' : '♫ Musig: us',
+      musicOn: !!s.music,
+      musicVol: s.musicVol,
+      musicVolLabel: 'Musig-Luutstärki ' + s.musicVol + ' %',
       // game
       message: s.message,
       opps,
@@ -2664,6 +2701,7 @@ class Component extends DCLogic {
       debugButtonClick: (e) => this.debugButtonClick(e),
       toggleSound: () => this.setState({ sound: !this.state.sound }),
       toggleMusic: () => this.setMusic(!this.state.music),
+      setMusicVol: (e) => this.setMusicVol(e.target.value),
     };
     if (this.debugPopupWin && !this.debugPopupWin.closed) this.paintDebugPopup(vm);
     return vm;
