@@ -6,9 +6,11 @@ All notable changes to this project are documented here, following
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-01
+
 ### Added
 
-- `2026-12-18 20:26` A **music volume** slider next to „♫ Musig“ sets how loud the title music is, from 0 to 100 %. It starts at the current level, is remembered across visits, is hidden while the music is off, and the quieter level during a running game still applies on top. Sound effects are not affected
+- A **music volume** slider next to „♫ Musig“ sets how loud the title music is, from 0 to 100 %. It starts at the current level, is remembered across visits, is hidden while the music is off, and the quieter level during a running game still applies on top. Sound effects are not affected
 - Title music, made with Suno: it plays in the menu and the lobby, gets quiet during a game and comes back up for the round result. „♫ Musig“ in the top bar switches it off and on, remembered across visits; the sound effects stay on their own switch
 
 ### Fixed
